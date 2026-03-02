@@ -1,24 +1,38 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { initDb } from '@/src/db';
+import { useProfileStore } from '@/src/stores/useProfileStore';
 import { Stack } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import 'react-native-reanimated';
+import * as SplashScreen from 'expo-splash-screen';
+import { useEffect, useState } from 'react';
 
-import { useColorScheme } from '@/hooks/use-color-scheme';
-
-export const unstable_settings = {
-  anchor: '(tabs)',
-};
+// Keep splash visible while we init
+SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  const [dbReady, setDbReady] = useState(false);
+  const loadProfile = useProfileStore((s) => s.loadProfile);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        await initDb();
+        await loadProfile();
+      } catch (e) {
+        console.error('[app] init failed', e);
+      } finally {
+        setDbReady(true);
+        SplashScreen.hideAsync();
+      }
+    })();
+  }, []);
+
+  if (!dbReady) return null;
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-      </Stack>
-      <StatusBar style="auto" />
-    </ThemeProvider>
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="index" />
+      <Stack.Screen name="onboarding" />
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="workout/[sessionId]" options={{ gestureEnabled: false }} />
+    </Stack>
   );
 }
