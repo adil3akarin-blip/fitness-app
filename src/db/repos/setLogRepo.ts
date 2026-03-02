@@ -1,4 +1,4 @@
-import { run, query } from '../client';
+import { query, run } from '../client';
 
 export type SetLogRow = {
   id: string;
@@ -34,10 +34,18 @@ export async function insertSetLog(params: {
   return id;
 }
 
-/** Get all logs for a session */
+/** Get all logs for a session ordered by creation time */
 export async function getSessionLogs(sessionId: string): Promise<SetLogRow[]> {
   return query<SetLogRow>(
     'SELECT * FROM set_log WHERE session_id = ? ORDER BY created_at ASC',
+    [sessionId],
+  );
+}
+
+/** Alias: ordered by exercise + set_index, used for cursor restoration and progression */
+export async function getLogsForSession(sessionId: string): Promise<SetLogRow[]> {
+  return query<SetLogRow>(
+    'SELECT * FROM set_log WHERE session_id = ? ORDER BY exercise_id, set_index ASC',
     [sessionId],
   );
 }

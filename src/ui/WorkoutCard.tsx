@@ -75,7 +75,7 @@ export function WorkoutCard({ preview, onStart, onAlternative, loading }: Props)
               </Text>
             </View>
             <Text style={styles.exerciseName} numberOfLines={1}>{ex.name}</Text>
-            <Text style={styles.exerciseMeta}>{ex.setsPlam}×{ex.repsRange}</Text>
+            <Text style={styles.exerciseMeta}>{ex.setsPlan}×{ex.repsRange}</Text>
           </View>
         ))}
       </View>

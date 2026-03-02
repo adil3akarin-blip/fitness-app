@@ -1,38 +1,88 @@
-import { findTemplates, getTemplateItems, type TemplateRow, type TemplateItemRow } from '@/src/db/repos/templateRepo';
+import { logger, time } from '@/src/core/logger';
+import type { Fail, Result } from '@/src/core/result';
+import { fail, failFrom, ok } from '@/src/core/result';
+import type { TemplateItemRow, TemplateRow } from '@/src/db/repos/templateRepo';
+import { findTemplates, getTemplateItems } from '@/src/db/repos/templateRepo';
+import type { PickerParams, WorkoutPreview } from './types';
 
-export type WorkoutPreview = {
-  templateId: string;
-  title: string;
-  itemsCount: number;
-  exercises: { name: string; setsPlam: number; repsRange: string; isPrimary: boolean }[];
-  workMin: number;
-  restMin: number;
-  focusMuscles: string[];
+// Re-export types consumed by stores/UI
+export type { PickerParams, WorkoutPreview } from './types';
+
+const PAIN_TO_TAG: Record<string, string> = {
+  back: 'back_sensitive',
+  knees: 'knee_sensitive',
+  shoulders: 'shoulder_sensitive',
 };
 
-export type PickerParams = {
-  place: 'home' | 'gym';
-  duration: 10 | 20 | 40;
-  energy: 'low' | 'med' | 'high';
-  painFlags: string[];
-  skipTemplateId?: string; // for "Другой вариант"
+const DURATION_FALLBACKS: Record<10 | 20 | 40, Array<10 | 20 | 40>> = {
+  10: [10, 20, 40],
+  20: [20, 10, 40],
+  40: [40, 20, 10],
 };
 
-/** Deterministic picker: filter by place+duration+energy, exclude pain flags, return first match */
-export async function pickWorkout(params: PickerParams): Promise<WorkoutPreview | null> {
-  const templates = await findTemplates(params.place, params.duration, params.energy);
-
-  if (templates.length === 0) {
-    // Fallback: try without energy filter
-    const fallback = await findTemplates(params.place, params.duration);
-    if (fallback.length === 0) return null;
-    return buildPreview(selectTemplate(fallback, params.skipTemplateId), params.painFlags);
-  }
-
-  return buildPreview(selectTemplate(templates, params.skipTemplateId), params.painFlags);
+/**
+ * Deterministic picker with full fallback chain:
+ *   1. exact: place + duration + energy + (goal if provided)
+ *   2. any energy: place + duration
+ *   3. any goal: place + duration + energy (ignore goal)
+ *   4. nearest duration: iterate duration fallbacks
+ *   5. EMPTY_DB if no templates exist at all
+ */
+export async function pickWorkout(params: PickerParams): Promise<Result<WorkoutPreview>> {
+  return time('pickWorkout', async () => {
+    try {
+      const template = await _findWithFallback(params);
+      if (!template) {
+        return fail('EMPTY_DB', 'No templates found for given parameters') as Fail;
+      }
+      return ok(await buildPreview(template, params.painFlags));
+    } catch (e) {
+      logger.error('WorkoutPicker', 'pickWorkout failed', e);
+      return failFrom(e);
+    }
+  });
 }
 
-function selectTemplate(templates: TemplateRow[], skipId?: string): TemplateRow {
+async function _findWithFallback(params: PickerParams): Promise<TemplateRow | null> {
+  const { place, duration, energy, goal, skipTemplateId } = params;
+
+  // Step 1: exact match (place + duration + energy)
+  const exact = await findTemplates(place, duration, energy);
+  const exactFiltered = _goalFilter(exact, goal);
+  const picked = selectTemplate(exactFiltered, skipTemplateId);
+  if (picked) return picked;
+
+  // Step 2: any energy (place + duration, ignore energy)
+  const anyEnergy = await findTemplates(place, duration);
+  const anyEnergyFiltered = _goalFilter(anyEnergy, goal);
+  const picked2 = selectTemplate(anyEnergyFiltered, skipTemplateId);
+  if (picked2) return picked2;
+
+  // Step 3: ignore goal constraint
+  const noGoal = selectTemplate(anyEnergy, skipTemplateId);
+  if (noGoal) return noGoal;
+
+  // Step 4: nearest duration fallbacks
+  const durations = DURATION_FALLBACKS[duration];
+  for (const d of durations) {
+    if (d === duration) continue;
+    const fallback = await findTemplates(place, d);
+    const fb = selectTemplate(fallback, skipTemplateId);
+    if (fb) return fb;
+  }
+
+  // Step 5: nothing found
+  return null;
+}
+
+function _goalFilter(templates: TemplateRow[], goal?: string): TemplateRow[] {
+  if (!goal) return templates;
+  const matching = templates.filter((t) => t.goal_tag === goal || t.goal_tag === 'any');
+  return matching.length > 0 ? matching : templates;
+}
+
+function selectTemplate(templates: TemplateRow[], skipId?: string): TemplateRow | null {
+  if (templates.length === 0) return null;
   if (skipId) {
     const filtered = templates.filter((t) => t.id !== skipId);
     if (filtered.length > 0) return filtered[0];
@@ -42,8 +92,6 @@ function selectTemplate(templates: TemplateRow[], skipId?: string): TemplateRow 
 
 async function buildPreview(template: TemplateRow, painFlags: string[]): Promise<WorkoutPreview> {
   const items = await getTemplateItems(template.id);
-
-  // TODO: filter out exercises with contraindication_tags matching painFlags
   const filtered = filterByPain(items, painFlags);
 
   const muscles = new Set<string>();
@@ -52,12 +100,11 @@ async function buildPreview(template: TemplateRow, painFlags: string[]): Promise
 
   const exercises = filtered.map((item) => {
     muscles.add(item.muscle_group);
-    const setTimeSec = 40; // rough estimate per set
-    totalWorkSec += item.sets_plan * setTimeSec;
+    totalWorkSec += item.sets_plan * 40;
     totalRestSec += item.sets_plan * item.rest_sec;
     return {
       name: item.exercise_name,
-      setsPlam: item.sets_plan,
+      setsPlan: item.sets_plan,
       repsRange: `${item.reps_min}–${item.reps_max}`,
       isPrimary: item.is_primary === 1,
     };
@@ -76,14 +123,7 @@ async function buildPreview(template: TemplateRow, painFlags: string[]): Promise
 
 function filterByPain(items: TemplateItemRow[], painFlags: string[]): TemplateItemRow[] {
   if (painFlags.length === 0) return items;
-
-  const painToTag: Record<string, string> = {
-    back: 'back_sensitive',
-    knees: 'knee_sensitive',
-    shoulders: 'shoulder_sensitive',
-  };
-
-  const tags = painFlags.map((f) => painToTag[f]).filter(Boolean);
+  const tags = painFlags.map((f) => PAIN_TO_TAG[f]).filter(Boolean);
   if (tags.length === 0) return items;
 
   return items.filter((item) => {

@@ -1,3 +1,4 @@
+import { track } from '@/src/analytics/analytics';
 import { useProfileStore } from '@/src/stores/useProfileStore';
 import { PressableScale } from '@/src/ui/PressableScale';
 import { colors, radius, shadows, spacing } from '@/src/ui/tokens';
@@ -39,6 +40,7 @@ export default function ScheduleScreen() {
         days_per_week: selected,
         fasting_mode: 0,
       });
+      track('onboarding_completed', { goal, place, days_per_week: selected });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.replace('/(tabs)/today');
     } catch (e) {

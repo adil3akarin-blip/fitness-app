@@ -1,5 +1,70 @@
 // All CREATE TABLE / INDEX statements for MVP schema (version 1)
 
+export const SCHEMA_V7 = `
+-- TASK 4.2: notification schedule per user
+ALTER TABLE user_profile ADD COLUMN notification_schedule TEXT;
+`;
+
+export const SCHEMA_V8 = `
+-- TASK 4.3: analytics event log (offline-first, fire-and-forget)
+CREATE TABLE IF NOT EXISTS app_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  props TEXT,
+  created_at TEXT NOT NULL,
+  flushed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_app_events_name ON app_events(name);
+CREATE INDEX IF NOT EXISTS idx_app_events_flushed ON app_events(flushed, created_at);
+`;
+
+export const SCHEMA_V6 = `
+-- TASK 3.3: equipment profiles per place
+ALTER TABLE user_profile ADD COLUMN equipment_profile_home TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE user_profile ADD COLUMN equipment_profile_gym TEXT NOT NULL DEFAULT '[]';
+`;
+
+export const SCHEMA_V5 = `
+-- TASK 2.4: session recovery fields
+ALTER TABLE session ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE session ADD COLUMN updated_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_session_recovery ON session(completed, abandoned, date);
+`;
+
+export const SCHEMA_V4 = `
+-- TASK 2.3: progression targets per exercise
+CREATE TABLE IF NOT EXISTS exercise_targets (
+  id TEXT PRIMARY KEY NOT NULL,
+  exercise_id TEXT NOT NULL,
+  reps_target INTEGER,
+  weight_target REAL,
+  updated_at TEXT NOT NULL,
+  source_session_id TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_exercise_targets_ex ON exercise_targets(exercise_id);
+`;
+
+export const SCHEMA_V3 = `
+-- TASK 2.1: override (replace) an exercise inside a session
+CREATE TABLE IF NOT EXISTS session_exercise_override (
+  id TEXT PRIMARY KEY NOT NULL,
+  session_id TEXT NOT NULL,
+  original_exercise_id TEXT NOT NULL,
+  new_exercise_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_seo_session ON session_exercise_override(session_id);
+`;
+
+export const SCHEMA_V2 = `
+-- content version tracking (does NOT store user data)
+CREATE TABLE IF NOT EXISTS content_meta (
+  id TEXT PRIMARY KEY NOT NULL,
+  content_version INTEGER NOT NULL DEFAULT 0,
+  seeded_at TEXT NOT NULL
+);
+`;
+
 export const SCHEMA_V1 = `
 -- user_profile
 CREATE TABLE IF NOT EXISTS user_profile (

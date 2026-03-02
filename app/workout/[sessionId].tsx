@@ -1,12 +1,13 @@
 import { useWorkoutSessionStore } from '@/src/stores/useWorkoutSessionStore';
 import { CompletionScreen } from '@/src/ui/CompletionScreen';
 import { PressableScale } from '@/src/ui/PressableScale';
+import { ReplaceExerciseSheet } from '@/src/ui/ReplaceExerciseSheet';
 import { RestTimerBar } from '@/src/ui/RestTimerBar';
-import { colors, radius, spacing } from '@/src/ui/tokens';
+import { colors, radius, spacing, typo } from '@/src/ui/tokens';
 import { WorkoutPlayerStep } from '@/src/ui/WorkoutPlayerStep';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +18,7 @@ export default function WorkoutScreen() {
   const insets = useSafeAreaInsets();
 
   const status = useWorkoutSessionStore((s) => s.status);
+  const completionSummary = useWorkoutSessionStore((s) => s.completionSummary);
   const steps = useWorkoutSessionStore((s) => s.steps);
   const cursor = useWorkoutSessionStore((s) => s.cursor);
   const errorMsg = useWorkoutSessionStore((s) => s.errorMsg);
@@ -24,15 +26,21 @@ export default function WorkoutScreen() {
   const restRemaining = useWorkoutSessionStore((s) => s.restRemaining);
   const startedAt = useWorkoutSessionStore((s) => s.startedAt);
 
+  const isMinimum = useWorkoutSessionStore((s) => s.isMinimum);
+
   const loadSession = useWorkoutSessionStore((s) => s.loadSession);
   const logSet = useWorkoutSessionStore((s) => s.logSet);
   const skipRest = useWorkoutSessionStore((s) => s.skipRest);
   const tickRest = useWorkoutSessionStore((s) => s.tickRest);
   const finishSession = useWorkoutSessionStore((s) => s.finishSession);
   const reset = useWorkoutSessionStore((s) => s.reset);
+  const openReplace = useWorkoutSessionStore((s) => s.openReplace);
+  const toggleMinimumMode = useWorkoutSessionStore((s) => s.toggleMinimumMode);
 
   const totalSetsCount = useWorkoutSessionStore((s) => s.totalSetsCount);
   const completedSetsCount = useWorkoutSessionStore((s) => s.completedSetsCount);
+
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     if (sessionId) {
@@ -53,6 +61,10 @@ export default function WorkoutScreen() {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     router.replace('/(tabs)/today');
   }, [finishSession, router]);
+
+  const handleViewWeek = useCallback(() => {
+    router.push('/(tabs)/progress');
+  }, [router]);
 
   const handleBack = useCallback(() => {
     router.back();
@@ -97,7 +109,11 @@ export default function WorkoutScreen() {
           setsCompleted={completed}
           totalSets={total}
           durationMin={durationMin}
+          variant={completionSummary?.variant}
+          subtitle={completionSummary?.subtitle}
+          highlights={completionSummary?.highlights}
           onSaveAndExit={handleSaveAndExit}
+          onViewWeek={handleViewWeek}
         />
       </View>
     );
@@ -126,7 +142,13 @@ export default function WorkoutScreen() {
 
         <View style={styles.headerRight}>
           <Text style={styles.headerCount}>{completed}/{total}</Text>
-          {/* TODO: ⋯ menu — Sprint 2 (Minimum mode, skip exercise) */}
+          <Pressable
+            onPress={() => setMenuOpen((v) => !v)}
+            hitSlop={12}
+            style={styles.menuBtn}
+          >
+            <Text style={styles.menuBtnText}>⋯</Text>
+          </Pressable>
         </View>
       </View>
 
@@ -163,6 +185,39 @@ export default function WorkoutScreen() {
           onSkip={skipRest}
         />
       )}
+
+      {/* Inline menu (replace / minimum) */}
+      {menuOpen && (
+        <Animated.View entering={FadeIn.duration(150)} style={styles.menuSheet}>
+          <Pressable
+            style={styles.menuItem}
+            onPress={() => {
+              setMenuOpen(false);
+              openReplace();
+            }}
+          >
+            <Text style={styles.menuItemIcon}>🔄</Text>
+            <Text style={styles.menuItemText}>Заменить упражнение</Text>
+          </Pressable>
+          <View style={styles.menuDivider} />
+          <Pressable
+            style={styles.menuItem}
+            onPress={() => {
+              setMenuOpen(false);
+              toggleMinimumMode(!isMinimum);
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            }}
+          >
+            <Text style={styles.menuItemIcon}>{isMinimum ? '✅' : '⚡'}</Text>
+            <Text style={[styles.menuItemText, isMinimum && styles.menuItemActive]}>
+              {isMinimum ? 'Минимум активен' : 'Включить минимум (5–10 мин)'}
+            </Text>
+          </Pressable>
+        </Animated.View>
+      )}
+
+      {/* Replace exercise bottom sheet */}
+      <ReplaceExerciseSheet />
     </View>
   );
 }
@@ -301,5 +356,48 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     letterSpacing: -0.4,
     textAlign: 'center',
+  },
+  menuBtn: {
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.sm,
+  },
+  menuBtnText: {
+    fontSize: 18,
+    color: colors.textMuted,
+    fontWeight: '700',
+    letterSpacing: 1,
+  },
+  menuSheet: {
+    position: 'absolute',
+    right: spacing.lg,
+    top: 64,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minWidth: 220,
+    overflow: 'hidden',
+    zIndex: 100,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    gap: spacing.sm,
+  },
+  menuItemIcon: {
+    fontSize: 16,
+  },
+  menuItemText: {
+    ...typo.body,
+    color: colors.textPrimary,
+  },
+  menuItemActive: {
+    color: colors.accent,
+  },
+  menuDivider: {
+    height: 1,
+    backgroundColor: colors.border,
   },
 });
